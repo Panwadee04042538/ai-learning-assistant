@@ -75,10 +75,105 @@ intents = discord.Intents.default()
 intents.message_content = True
 
 
-bot = commands.Bot(
+# ==================================================
+# Private (DM-only) Interaction
+# ==================================================
+
+DM_NOTICE_MESSAGE = "📩 ส่งข้อความให้ทาง DM แล้ว"
+
+DM_FORBIDDEN_MESSAGE = (
+    "❌ ส่ง DM ให้คุณไม่ได้ กรุณาเปิดรับข้อความส่วนตัวจากสมาชิกเซิร์ฟเวอร์ "
+    "(การตั้งค่าความเป็นส่วนตัวของเซิร์ฟเวอร์ > อนุญาตข้อความส่วนตัว "
+    "จากสมาชิกเซิร์ฟเวอร์) แล้วลองพิมพ์คำสั่งใหม่อีกครั้ง"
+)
+
+
+class DMUnavailable(commands.CommandError):
+    """ส่ง DM หาผู้ใช้ไม่ได้ (ผู้ใช้ปิดรับ DM) แจ้งในห้องไปแล้ว"""
+
+
+class PrivateContext(commands.Context):
+    """
+    Context ที่ตอบกลับทาง DM ของผู้ใช้เสมอ แม้คำสั่งจะถูกพิมพ์ในห้องรวม
+    ctx.send / ctx.channel จึงชี้ไป DM ทั้งหมด (รวมถึง controllers ที่ใช้
+    ctx.channel ผูก session และรอคำตอบ) ส่วนการ์ดผู้ใช้ผูกกับ ctx.author.id
+    """
+
+    dm_channel = None
+
+    @property
+    def channel(self):
+        return self.dm_channel or self.message.channel
+
+    async def send(self, *args, **kwargs):
+        if self.dm_channel is None:
+            return await super().send(*args, **kwargs)
+
+        try:
+            return await self.dm_channel.send(*args, **kwargs)
+        except discord.Forbidden:
+            await self.message.channel.send(DM_FORBIDDEN_MESSAGE)
+            raise DMUnavailable()
+
+
+async def open_dm(user, notice_channel, first_message):
+    """
+    ส่ง first_message หา user ทาง DM คืน DM channel
+    สำเร็จ -> แจ้งสั้น ๆ ใน notice_channel ว่าส่งทาง DM แล้ว
+    ส่งไม่ได้ (Forbidden) -> แจ้งใน notice_channel ให้เปิดรับ DM แล้วคืน None
+    """
+    try:
+        dm_channel = await user.create_dm()
+        await dm_channel.send(first_message)
+    except discord.Forbidden:
+        await notice_channel.send(DM_FORBIDDEN_MESSAGE)
+        return None
+
+    await notice_channel.send(DM_NOTICE_MESSAGE)
+    return dm_channel
+
+
+class PrivateBot(commands.Bot):
+
+    async def get_context(self, origin, *, cls=PrivateContext):
+        return await super().get_context(origin, cls=cls)
+
+
+bot = PrivateBot(
     command_prefix="!",
     intents=intents
 )
+
+
+@bot.before_invoke
+async def route_command_to_dm(ctx):
+    """คำสั่งที่พิมพ์ในห้องรวมให้เริ่มและตอบต่อใน DM ของผู้ใช้"""
+
+    if ctx.guild is None:
+        return
+
+    dm_channel = await open_dm(
+        ctx.author,
+        ctx.message.channel,
+        f"📩 รับคำสั่ง `{ctx.message.content.strip()[:100]}` แล้ว"
+    )
+
+    if dm_channel is None:
+        raise DMUnavailable()
+
+    ctx.dm_channel = dm_channel
+
+
+_default_on_command_error = bot.on_command_error
+
+
+@bot.event
+async def on_command_error(ctx, error):
+
+    if isinstance(error, DMUnavailable):
+        return
+
+    await _default_on_command_error(ctx, error)
 
 
 # ==================================================
@@ -2459,6 +2554,14 @@ async def on_message(message):
         return
 
     user_id = message.author.id
+    in_guild = getattr(message, "guild", None) is not None
+
+    # ----------------------------------------------
+    # ห้องรวมรับเฉพาะคำสั่ง (!...) ซึ่งจะตอบกลับทาง DM
+    # ข้อความธรรมดา (คำตอบของ session) ต้องส่งใน DM เท่านั้น
+    # ----------------------------------------------
+    if in_guild and not message.content.startswith("!"):
+        return
 
     # ----------------------------------------------
     # Registration Change Confirmation
@@ -2479,7 +2582,14 @@ async def on_message(message):
     # บังคับลงทะเบียนก่อนใช้งานอย่างอื่นทั้งหมด
     # ----------------------------------------------
     if not is_registered(user_id):
-        await message.channel.send(REGISTRATION_REQUIRED_MESSAGE)
+        if in_guild:
+            await open_dm(
+                message.author,
+                message.channel,
+                REGISTRATION_REQUIRED_MESSAGE
+            )
+        else:
+            await message.channel.send(REGISTRATION_REQUIRED_MESSAGE)
         return
 
     # ----------------------------------------------

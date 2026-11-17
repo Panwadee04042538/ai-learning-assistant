@@ -10,3 +10,14 @@ data/student_registry.json
 data/learning_assistant.db
 database/learning.db
 .env
+.env.*
+!.env.example
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+logs/
+log/
+*.log
+__pycache__/
+*.pyc

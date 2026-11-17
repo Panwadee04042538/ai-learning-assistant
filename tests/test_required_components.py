@@ -51,6 +51,11 @@ class FindMissingRequiredComponentsTest(unittest.TestCase):
         answer = "รับค่า n แสดงผลลัพธ์ สิ้นสุด"
         self.assertEqual(srs.find_missing_required_components(answer), [])
 
+    def test_sinsud_and_display_value_synonyms_accepted(self):
+        answer = "1. รับค่า n 2. แสดงค่า total 3. สิ้นสุด"
+        self.assertEqual(srs.find_missing_required_components(answer), [])
+        self.assertIsNone(srs.check_required_components(answer))
+
     def test_english_keywords_accepted_case_insensitive(self):
         answer = "Start, input n, PRINT total, End"
         self.assertEqual(srs.find_missing_required_components(answer), [])
