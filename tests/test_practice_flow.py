@@ -151,12 +151,10 @@ class LearningFlowTest(unittest.TestCase):
         นั้น (แท็ก LG08) มี Planning 1 ข้อ (ถามครั้งเดียวต่อ session),
         Monitoring 1 ข้อ, Evaluation 1 ข้อ ตาม QP.xlsx เส้นทางที่ถูกต้องคือ:
 
-        Planning (1 ข้อ) -> ALGORITHM_ANSWER (PARTIAL + hint เป็น sub-turn)
-        -> ALGORITHM_ANSWER (GOOD) -> Evaluation (1 ข้อ) -> จบ Session
+        Planning (1 ข้อ) -> ส่งครั้งที่ 1 (PARTIAL) -> Monitoring (1 ข้อ)
+        -> คำใบ้ -> ส่งครั้งที่ 2 (GOOD) -> Evaluation (1 ข้อ) -> จบ Session
 
-        GOOD ข้าม Monitoring ไปหา Evaluation เลย (ต่างจาก
-        MAX_ATTEMPTS_REACHED ที่ยังแวะ Monitoring ก่อน ดู
-        tests/test_monitoring_after_algorithm.py) แต่ละ transition ต้องส่ง
+        แต่ละ transition ต้องส่ง
         feedback กับคำถาม/ขั้นตอนถัดไปแยกคนละข้อความ ไม่ใช่รวมกันในข้อความ
         เดียว
         """
@@ -213,40 +211,46 @@ class LearningFlowTest(unittest.TestCase):
             planning_feedback_msg = self.channel.sent[-2]
             algorithm_prompt_msg = self.channel.sent[-1]
             self.assertIn("ข้อความจำลองจาก AI", planning_feedback_msg)
-            self.assertNotIn("ลองทำโจทย์", planning_feedback_msg)
-            self.assertIn("ลองทำโจทย์", algorithm_prompt_msg)
-            self.assertIn("ใส่หมายเลขข้อให้ครบทุกขั้นตอน", algorithm_prompt_msg)
-            self.assertIn("1. เริ่มต้น", algorithm_prompt_msg)
+            self.assertNotIn(
+                main.send_algorithm_message(), planning_feedback_msg
+            )
+            self.assertEqual(
+                algorithm_prompt_msg, main.send_algorithm_message()
+            )
 
             # --------------------------------------------------
-            # ALGORITHM_ANSWER: PARTIAL -> hint เป็น sub-turn
+            # ส่งครั้งที่ 1: PARTIAL -> ถาม Monitoring ก่อน ยังไม่ให้คำใบ้
             # --------------------------------------------------
             self._answer("1. เริ่ม 2. รับคะแนน 3. จบ")       # PARTIAL
             s = self._session()
-            self.assertEqual(
-                s["phase"], "ALGORITHM_ANSWER",
-                "PARTIAL ต้องเป็น sub-turn ไม่ใช่คำถามใหม่",
-            )
+            self.assertEqual(s["phase"], "MONITORING_QP_POST_ALGORITHM")
+            self.assertEqual(s["hint_level"], 0)
+            self.assertEqual(s["main_question_count"], 2)
+            self.assertNotIn("คำใบ้", "\n".join(self.channel.sent))
+
+            # ตอบ Monitoring -> ได้คำใบ้ แล้วกลับไปส่งครั้งที่ 2
+            self._answer("ตรวจทีละขั้นแล้ว")
+            s = self._session()
+            self.assertEqual(s["phase"], "ALGORITHM_ANSWER")
             self.assertEqual(s["hint_level"], 1)
-            self.assertEqual(s["main_question_count"], 1, "hint ไม่นับเพิ่ม")
-            joined = "\n".join(self.channel.sent)
-            self.assertIn("คำใบ้", joined)
+            self.assertEqual(s["main_question_count"], 2, "hint ไม่นับเพิ่ม")
+            self.assertIn("คำใบ้", self.channel.sent[-1])
 
             # --------------------------------------------------
-            # ALGORITHM_ANSWER -> GOOD: ข้าม Monitoring ไปหา Evaluation เลย
+            # ส่งครั้งที่ 2 -> GOOD: ถาม Monitoring ไปแล้ว จึงไป Evaluation
             # --------------------------------------------------
             self._answer("1. เริ่ม 2. รับคะแนน 3. คำนวณ 4. แสดงผล 5. จบ")  # GOOD
             s = self._session()
             self.assertEqual(
                 s["phase"], "EVALUATION_QP",
-                "GOOD ต้องข้าม Monitoring ไปหา Evaluation เลย",
+                "ครั้งที่ 2 ต้องไป Evaluation ไม่ถาม Monitoring ซ้ำ",
             )
-            self.assertEqual(s["main_question_count"], 2)
+            self.assertEqual(s["main_question_count"], 3)
 
             good_feedback_msg = self.channel.sent[-2]
             evaluation_question_msg = self.channel.sent[-1]
-            self.assertIn("ผลการวิเคราะห์คำตอบ", good_feedback_msg)
-            self.assertIn("🪞", evaluation_question_msg)
+            self.assertTrue(good_feedback_msg.startswith("🟢 ถูกต้อง:"))
+            self.assertTrue(evaluation_question_msg.startswith("สะท้อนก่อนจบ"))
 
             self._answer("แก้ปัญหาได้ เพราะทดสอบกับตัวอย่างแล้ว")  # ตอบ Evaluation QP
             self.assertIsNone(self._session(), "Session ต้องถูกปิดเมื่อจบ")
@@ -258,8 +262,7 @@ class LearningFlowTest(unittest.TestCase):
         phases = [r["phase"] for r in log.get("metacognitive_responses", [])]
         self.assertEqual(
             phases,
-            ["Planning", "Evaluation"],
-            "GOOD ข้าม Monitoring ไปเลย จึงเหลือแค่ Planning กับ Evaluation",
+            ["Planning", "Monitoring", "Evaluation"],
         )
         self.assertEqual(len(log.get("hints_used", [])), 1)
         self.assertEqual(len(log.get("student_responses", [])), 2)

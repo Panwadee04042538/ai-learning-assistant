@@ -148,31 +148,25 @@ class HelpTriggerFlowTest(unittest.TestCase):
         session = self._session()
         self.assertEqual(session["hint_level"], 1)
         self.assertEqual(session["attempt"], attempt_before)
-        self.assertIn("คำใบ้ระดับที่ 1", self.channel.sent[-1])
+        self.assertTrue(self.channel.sent[-1].startswith("คำใบ้: "))
+        self.assertNotIn("ระดับที่", self.channel.sent[-1])
 
     # --------------------------------------------------
-    # 2) STILL_STUCK -> เลื่อนคำใบ้ไปอีกระดับ, level 3 แล้วถามซ้ำ
+    # 2) คำใบ้สูงสุดระดับ 1 แม้พิมพ์ขอซ้ำ -> ถามคำถามเดิมแทน
     # --------------------------------------------------
-    def test_still_stuck_escalates_hint_level(self):
-        self._send("ไม่รู้จะทำยังไง")           # STUCK -> level 1
-        self._send("ยังไม่รู้อยู่ดี")             # STILL_STUCK -> level 2
+    def test_repeated_stuck_never_goes_above_level_one(self):
+        self._send("ไม่รู้จะทำยังไง")
 
-        session = self._session()
-        self.assertEqual(session["hint_level"], 2)
-        self.assertIn("คำใบ้ระดับที่ 2", self.channel.sent[-1])
+        for text in ("ยังไม่รู้อยู่ดี", "ยังคิดไม่ออก", "ไม่รู้", "ช่วยหน่อย"):
+            with self.subTest(text=text):
+                self.channel.sent.clear()
+                self._send(text)
 
-    def test_stuck_at_max_level_repeats_question_instead(self):
-        self._send("ไม่รู้")             # level 1
-        self._send("ยังไม่รู้")           # level 2
-        self._send("ยังคิดไม่ออก")        # level 3
-        session = self._session()
-        self.assertEqual(session["hint_level"], 3)
-
-        self._send("ยังไม่รู้อีก")        # เกินระดับ 3 แล้ว -> ถามคำถามเดิมซ้ำ
-        session = self._session()
-        self.assertEqual(session["hint_level"], 3, "ไม่ควรเกินระดับ 3")
-        self.assertIn("ลองอ่านคำถามเดิมอีกครั้ง", self.channel.sent[-1])
-        self.assertIn("โจทย์ทดสอบ", self.channel.sent[-1])
+                self.assertEqual(self._session()["hint_level"], 1)
+                joined = "\n".join(self.channel.sent)
+                self.assertNotIn("คำใบ้", joined)
+                self.assertIn("ลองอ่านคำถามเดิมอีกครั้ง", joined)
+                self.assertIn("โจทย์ทดสอบ", joined)
 
     # --------------------------------------------------
     # 3) ANSWER_REQUEST -> ห้ามเฉลย ไม่เปลี่ยน Phase

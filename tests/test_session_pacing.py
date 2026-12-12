@@ -4,7 +4,7 @@
 1. ขั้น Planning มีคำถามเดียวต่อ session ตอบแล้วไปขั้นถัดไปทันที
    (feedback กับคำถาม/ขั้นตอนถัดไปต้องแยกคนละข้อความ ไม่รวมกัน)
 2. LG ที่ไม่มีขั้น Planning (LG05/LG07) ต้องเริ่ม session ที่ Monitoring
-   ทันที พร้อมข้อความ context อธิบายว่าไม่มีขั้นวางแผน
+   ทันที โดยแสดงแค่รหัสโจทย์และคำถาม
 3. งบคำถามหลัก 3 ข้อต่อ session (Planning/Monitoring/Evaluation) --
    คำใบ้และการส่งซ้ำระหว่าง ALGORITHM_ANSWER เป็น sub-turn ไม่นับเพิ่ม
    และไม่ถาม Monitoring ซ้ำระหว่าง retry
@@ -137,12 +137,12 @@ class PlanningSingleQuestionTest(BaseSessionTest):
             metacog_phases = [r["phase"] for r in s["qp_responses"]]
             self.assertEqual(metacog_phases, ["PLANNING_QP"])
 
-            # feedback กับ "ลองทำโจทย์" ต้องแยกคนละข้อความ ไม่รวมกัน
+            # feedback กับข้อความขอให้ส่งอัลกอริทึม แยกคนละข้อความ
             feedback_msg = self.channel.sent[-2]
             algorithm_prompt_msg = self.channel.sent[-1]
             self.assertIn("mock feedback", feedback_msg)
-            self.assertNotIn("ลองทำโจทย์", feedback_msg)
-            self.assertIn("ลองทำโจทย์", algorithm_prompt_msg)
+            self.assertNotIn(main.send_algorithm_message(), feedback_msg)
+            self.assertEqual(algorithm_prompt_msg, main.send_algorithm_message())
 
 
 class NoPlanningStartsAtMonitoringTest(BaseSessionTest):
@@ -164,10 +164,11 @@ class NoPlanningStartsAtMonitoringTest(BaseSessionTest):
         self.assertEqual(s["main_question_count"], 1)
 
         sent_message = self.channel.sent[-1]
-        self.assertIn(
-            "ไม่มีขั้นวางแผน",
+        # แสดงแค่ "โจทย์ <รหัส>" และคำถาม
+        self.assertEqual(
             sent_message,
-            "ต้องมีข้อความ context อธิบายว่าไม่มีขั้นวางแผนก่อนถามคำถาม Monitoring",
+            f"โจทย์ P-{lg_id}\n\n{main.MONITORING_LEAD_LINE}\n"
+            f"{s['active_qp']['system_question']}",
         )
 
     def test_lg05_starts_at_monitoring_with_context(self):
@@ -285,8 +286,8 @@ class MainQuestionBudgetTest(BaseSessionTest):
 
         with patch.object(main, "evaluate_student_response",
                            lambda *a, **k: partial_result):
-            self._answer("คำตอบครั้งที่ 1")
-            self._answer("คำตอบครั้งที่ 2")
+            self._answer("1. เริ่มต้น 2. แสดงค่า 3. จบ ครั้งที่ 1")
+            self._answer("1. เริ่มต้น 2. แสดงค่า 3. จบ ครั้งที่ 2")
 
         s = self._session()
         # max_attempts=3: attempt เพิ่มจาก 1 -> 3 แล้ว (ยังไม่เกิน)
@@ -296,7 +297,7 @@ class MainQuestionBudgetTest(BaseSessionTest):
 
         with patch.object(main, "evaluate_student_response",
                            lambda *a, **k: partial_result):
-            self._answer("คำตอบครั้งที่ 3 (เกิน max_attempts)")
+            self._answer("1. เริ่มต้น 2. แสดงค่า 3. จบ ครั้งที่ 3 (เกิน max_attempts)")
 
         s = self._session()
         self.assertEqual(

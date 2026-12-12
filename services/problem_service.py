@@ -101,50 +101,44 @@ def get_problems_by_round(round_number):
     ]
 
 
+PROBLEM_NEXT_STEP_MESSAGE = "พิมพ์ !alg เมื่อพร้อม"
+
+# เส้นคั่นในการ์ดโจทย์ ใช้อักขระเส้น (ไม่ใช้ ---- เพราะ Discord อาจแปลงเป็นรูปแบบอื่น)
+PROBLEM_CARD_SEPARATOR = "─" * 13
+
+
 def format_problem_message(problem):
     """
-    จัดรูปแบบโจทย์ให้พร้อมส่งใน Discord (markdown + emoji)
+    จัดรูปแบบโจทย์สำหรับส่งใน Discord: ข้อความธรรมดา คั่นส่วนด้วยเส้น
+    เฉพาะป้ายหัวข้อเป็นตัวหนา
 
-    ไม่แสดงส่วน Process ให้ผู้เรียนเห็น (แม้ข้อมูลนี้จะยังอยู่ใน problem
-    object ตามเดิม เพื่อให้ระบบประเมิน Algorithm ใช้ได้) เพราะ Process
-    คือคำตอบของขั้นตอนที่ผู้เรียนต้องคิดเอง ผู้เรียนเห็นแค่สถานการณ์/
-    Input/Output/โครงสร้าง Algorithm
-
-    สำหรับโจทย์รอบ 4 (มี buggy_algorithm) จะแสดง Algorithm
-    ที่มีจุดผิดให้ผู้เรียนตรวจสอบด้วย โดยไม่เฉลย bug_type/
-    bug_location เพราะผู้เรียนต้องหาจุดผิดด้วยตนเอง
+    โจทย์ทั่วไปแสดง สถานการณ์ / Input / Process / Output
+    โจทย์ตรวจสอบจุดผิด (มี buggy_algorithm) แสดง "อัลกอริทึมที่กำหนด" แทน
+    Process โดยไม่เฉลย bug_type/bug_location/model_answer
     """
 
     if not problem:
-        return "❌ ไม่พบข้อมูลโจทย์"
+        return "ไม่พบข้อมูลโจทย์"
 
-    problem_id = problem.get("id", "-")
-    title = problem.get("title", "-")
-    situation = problem.get("situation", "-")
-    input_text = problem.get("input", "-")
-    output_text = problem.get("output", "-")
-    structure = problem.get("structure", "-")
-
-    message = (
-        f"## 📘 {problem_id} — {title}\n\n"
-        "### 📖 สถานการณ์\n"
-        f"{situation}\n\n"
-        "### 📥 Input\n"
-        f"{input_text}\n\n"
-        "### 📤 Output\n"
-        f"{output_text}\n\n"
-        "### 🧩 โครงสร้างอัลกอริทึม (Algorithm)\n"
-        f"{structure}"
-    )
-
+    lines = [
+        f"โจทย์ {problem.get('id', '-')} {problem.get('title', '-')}",
+        PROBLEM_CARD_SEPARATOR,
+        f"**สถานการณ์:** {problem.get('situation', '-')}",
+        PROBLEM_CARD_SEPARATOR,
+        f"**Input:** {problem.get('input', '-')}",
+    ]
     buggy_algorithm = problem.get("buggy_algorithm")
 
     if buggy_algorithm:
-        message += (
-            "\n\n### 🐞 อัลกอริทึม (Algorithm) ที่ต้องตรวจสอบ\n"
-            f"```\n{buggy_algorithm}\n```\n"
-            "ลองตรวจสอบว่าอัลกอริทึม (Algorithm) นี้มีจุดผิดตรงไหน "
-            "แล้วเสนอวิธีแก้ไข"
+        # คงบล็อกโค้ดไว้เพื่อรักษาการเยื้องของอัลกอริทึม
+        lines.append(
+            f"**อัลกอริทึมที่กำหนด:**\n```\n{buggy_algorithm}\n```"
         )
+    else:
+        lines.append(f"**Process:** {problem.get('process') or '-'}")
 
-    return message
+    lines.append(f"**Output:** {problem.get('output', '-')}")
+    lines.append(PROBLEM_CARD_SEPARATOR)
+    lines.append(PROBLEM_NEXT_STEP_MESSAGE)
+
+    return "\n".join(lines)

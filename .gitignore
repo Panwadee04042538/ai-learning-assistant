@@ -8,6 +8,9 @@ learning_logs.json
 data/problem_logs.json
 data/student_registry.json
 data/learning_assistant.db
+data/learning_assistant.db-wal
+data/learning_assistant.db-shm
+backups/
 database/learning.db
 .env
 .env.*
@@ -21,3 +24,6 @@ log/
 *.log
 __pycache__/
 *.pyc
+
+# ผลดิบจาก scripts/ocr_probe.py (อาจมีข้อมูลส่วนบุคคลจากภาพใบงาน)
+scripts/ocr_probe_output.txt

@@ -105,11 +105,6 @@ class LearnHelpMessageTest(unittest.TestCase):
         sent_message = self.channel.sent[0]
         self.assertIn("ลองถามแบบนี้ได้เลย", sent_message)
 
-    def test_learn_command_callback_with_no_argument(self):
-        asyncio.run(main.learn.callback(self.ctx, question=None))
-
-        sent_message = self.channel.sent[0]
-        self.assertIn("ลองถามแบบนี้ได้เลย", sent_message)
 
     def test_unregistered_learner_still_sees_registration_gate_first(self):
         # registration ถูกเช็คก่อนทุก entry point ของ !learn (ตามดีไซน์เดิม)

@@ -1,5 +1,5 @@
 """
-ทดสอบคำสั่ง !warmup และ !wrapup (Backlog #8)
+ทดสอบคำสั่ง !warmup (!wrapup ถูกปิดแล้ว)
 
 LG01 มีเฉพาะขั้น Evaluation ใน QP.xlsx จึงใช้เป็นจุดเปิดคาบ (!warmup)
 และปิดคาบ (!wrapup) แทนกิจกรรมหลัก
@@ -90,9 +90,6 @@ class WarmupWrapupTest(unittest.TestCase):
     def _warmup(self):
         asyncio.run(main.warmup.callback(self.ctx))
 
-    def _wrapup(self):
-        asyncio.run(main.wrapup.callback(self.ctx))
-
     def _reply(self, text):
         msg = FakeMessage(self.author, self.channel, text)
         asyncio.run(main.on_message(msg))
@@ -113,13 +110,6 @@ class WarmupWrapupTest(unittest.TestCase):
         self.assertIn("ลงทะเบียนก่อนใช้งาน", self.channel.sent[-1])
         self.assertIsNone(self._session())
 
-    def test_wrapup_blocked_when_not_registered(self):
-        registry_service._save_registry({})
-
-        self._wrapup()
-
-        self.assertIn("ลงทะเบียนก่อนใช้งาน", self.channel.sent[-1])
-        self.assertIsNone(self._session())
 
     # --------------------------------------------------
     # !warmup: บรรยายก่อน -> ถามคำถามจาก QP.xlsx
@@ -175,60 +165,10 @@ class WarmupWrapupTest(unittest.TestCase):
         logs = logger.load_logs()
         self.assertEqual(logs[0]["final_status"], "COMPLETED")
 
-    # --------------------------------------------------
-    # !wrapup: ถามคำถามสะท้อนคิด -> สรุปสิ่งที่เรียนรู้
-    # --------------------------------------------------
 
-    def test_wrapup_creates_session_from_lg01_evaluation_qp(self):
-        self._wrapup()
 
-        session = self._session()
-        self.assertIsNotNone(session)
-        self.assertEqual(session["phase"], "LG01_WRAPUP_QP")
-        self.assertEqual(session["lg_id"], "LG01")
-        self.assertEqual(session["active_qp"]["phase"], "Evaluation")
 
-    def test_wrapup_prefers_a_different_question_than_warmup(self):
-        self._warmup()
-        warmup_question_id = self._session()["active_qp"]["question_id"]
 
-        # !warmup ปิด session ของตัวเองไปแล้วหลังตอบ แต่ประวัติคำถามที่ใช้
-        # ยังถูกเก็บไว้ให้ !wrapup อ้างอิง
-        with patch.object(main, "ask_ai", lambda prompt: "สะท้อนคำตอบแบบสั้น ๆ"):
-            self._reply("Algorithm คือลำดับขั้นตอนการแก้ปัญหา")
-
-        self._wrapup()
-        wrapup_question_id = self._session()["active_qp"]["question_id"]
-
-        self.assertNotEqual(
-            warmup_question_id, wrapup_question_id,
-            "ควรใช้คำถามข้อที่ต่างจาก warmup ถ้าเป็นไปได้"
-        )
-
-    def test_wrapup_logs_start(self):
-        self._wrapup()
-
-        logs = logger.load_logs()
-
-        self.assertEqual(len(logs), 1)
-        self.assertEqual(logs[0]["learning_goal"]["lg_id"], "LG01")
-
-    def test_wrapup_reply_gives_summary_and_closes_session(self):
-        self._wrapup()
-
-        with patch.object(main, "ask_ai", lambda prompt: "สรุปสิ่งที่เรียนรู้แบบสั้น ๆ"):
-            self._reply("วันนี้เข้าใจเรื่อง Algorithm มากขึ้น")
-
-        self.assertIsNone(
-            self._session(), "Session ต้องถูกลบหลังตอบคำถาม wrapup แล้ว"
-        )
-
-        joined = "\n".join(self.channel.sent)
-        self.assertIn("สรุปสิ่งที่เรียนรู้แบบสั้น ๆ", joined)
-        self.assertIn("สรุปการเรียนรู้", joined)
-
-        logs = logger.load_logs()
-        self.assertEqual(logs[0]["final_status"], "COMPLETED")
 
 
 if __name__ == "__main__":

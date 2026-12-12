@@ -98,6 +98,10 @@ class _SessionTestBase(unittest.TestCase):
             "attempt_history": [],
             "qp_responses": [
                 {"question_id": "Q04", "qp_id": "QP02", "phase": "PLANNING_QP"},
+                # ตอบ Monitoring หลังส่งครั้งแรกแล้ว (ชุดนี้ทดสอบการนับครั้ง
+                # ลำดับ QP ทดสอบใน test_monitoring_after_algorithm.py)
+                {"question_id": "Q07", "qp_id": "QP02",
+                 "phase": "MONITORING_QP_POST_ALGORITHM"},
             ],
             "active_qp": None,
             "phase": "ALGORITHM_ANSWER",

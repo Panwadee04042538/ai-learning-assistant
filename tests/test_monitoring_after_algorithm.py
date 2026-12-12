@@ -3,14 +3,12 @@
 
 เดิม: PLANNING_QP ตอบแล้ว -> Monitoring QP ทันที -> ค่อยส่ง Algorithm
 ใหม่: PLANNING_QP ตอบแล้ว -> ส่ง Algorithm ทันที -> ประเมิน Algorithm
-      -> ถ้า GOOD หรือ MAX_ATTEMPTS_REACHED -> Monitoring QP
-      ("ลองตรวจสอบ Algorithm ที่เขียน...") -> Evaluation QP
+      -> Monitoring หลังส่งครั้งแรกทุกระดับ -> (คำใบ้, ครั้งที่ 2) -> Evaluation QP
 
 เทสต์นี้เน้นกรณีที่ tests/test_practice_flow.py และ
 tests/test_session_pacing.py ยังไม่ครอบคลุม:
 
-1. MAX_ATTEMPTS_REACHED (ไม่ใช่แค่ GOOD) ก็ต้องแวะ Monitoring ก่อน
-   Evaluation เหมือนกัน
+1. ถาม Monitoring หลังส่งครั้งแรกเท่านั้น และครั้งที่ 2 ไป Evaluation ทันที
 2. LG ที่ไม่มีขั้น Planning (เช่น LG05) ตอบ Monitoring ไปแล้วตอนเริ่ม
    session (ก่อนส่ง Algorithm) ต้องไม่ถูกถาม Monitoring ซ้ำอีกรอบหลัง
    ประเมิน Algorithm
@@ -102,8 +100,8 @@ class BaseSessionTest(unittest.TestCase):
         return main.pending_learning_sessions.get(self.author.id)
 
 
-class MaxAttemptsReachedGoesToMonitoringTest(BaseSessionTest):
-    """MAX_ATTEMPTS_REACHED ต้องแวะ Monitoring ก่อน Evaluation เหมือน GOOD"""
+class MonitoringAfterFirstSubmissionTest(BaseSessionTest):
+    """ส่งครั้งที่ 1 (ทุกระดับ) -> Monitoring -> (คำใบ้, ครั้งที่ 2) -> Evaluation"""
 
     def _make_algorithm_answer_session(self):
         """จำลอง session ที่ตอบ Planning ไปแล้ว (main_question_count=1)
@@ -138,46 +136,110 @@ class MaxAttemptsReachedGoesToMonitoringTest(BaseSessionTest):
         logs[0]["session_id"] = "test-max-attempts-session"
         logger.save_logs(logs)
 
-    def test_max_attempts_reached_goes_to_monitoring_then_evaluation(self):
-        self._make_algorithm_answer_session()
-
-        partial_result = {
-            "success": True, "understanding_level": "PARTIAL",
-            "feedback": "ยังไม่ครบ", "strength": "-",
-            "improvement": "ลองอีกครั้ง", "next_action": "HINT",
+    def _submit(self, level, number=1):
+        result = {
+            "success": True, "understanding_level": level,
+            "feedback": f"ฟีดแบ็ก {level}", "strength": "-",
+            "improvement": "-", "next_action": "HINT",
             "response_type": "ALGORITHM_ANSWER",
         }
+        self.channel.sent.clear()
 
         with patch.object(main, "evaluate_student_response",
-                           lambda *a, **k: partial_result):
-            self._answer("คำตอบครั้งที่ 1")   # attempt 1 -> 2 (ยังไม่เกิน max_attempts=2)
+                          lambda *a, **k: dict(result)):
+            self._answer(f"1. เริ่มต้น 2. แสดงค่า 3. จบ ครั้งที่ {number}")
 
-        s = self._session()
-        self.assertEqual(s["phase"], "ALGORITHM_ANSWER")
+        return "\n".join(self.channel.sent)
 
-        with patch.object(main, "evaluate_student_response",
-                           lambda *a, **k: partial_result):
-            self._answer("คำตอบครั้งที่ 2 (เกิน max_attempts)")
+    def _reply(self, text):
+        self.channel.sent.clear()
 
-        s = self._session()
+        with patch.object(main, "ask_ai", lambda prompt: "สะท้อนสั้น ๆ"):
+            self._answer(text)
+
+        return "\n".join(self.channel.sent)
+
+    def test_first_partial_or_red_asks_monitoring_then_gives_the_hint(self):
+        for level in ("PARTIAL", "NEEDS_IMPROVEMENT"):
+            with self.subTest(level=level):
+                self._make_algorithm_answer_session()
+
+                shown = self._submit(level)
+                self.assertIn("ส่วนที่ควรดูอีกครั้ง: ฟีดแบ็ก", shown)
+                self.assertIn("ลองตรวจสอบอัลกอริทึม", shown)
+                self.assertNotIn("คำใบ้", shown)
+                self.assertNotIn("ลองทบทวนเพิ่มเติม", shown)
+                self.assertEqual(
+                    self._session()["phase"], "MONITORING_QP_POST_ALGORITHM"
+                )
+
+                shown = self._reply("ตรวจสอบแล้ว")
+                self.assertEqual(shown.count("คำใบ้:"), 1)
+                self.assertNotIn("ระดับที่", shown)
+                self.assertNotIn("สะท้อนก่อนจบ", shown)
+                self.assertEqual(self._session()["phase"], "ALGORITHM_ANSWER")
+                self.assertEqual(self._session()["hint_level"], 1)
+                self.assertEqual(self._session()["attempt"], 2)
+
+    def test_second_non_good_goes_to_evaluation_without_hint_or_monitoring(self):
+        for level in ("PARTIAL", "NEEDS_IMPROVEMENT"):
+            with self.subTest(level=level):
+                self._make_algorithm_answer_session()
+                self._submit(level, 1)
+                self._reply("ตรวจสอบแล้ว")
+
+                shown = self._submit(level, 2)
+
+                self.assertNotIn("คำใบ้", shown)
+                self.assertNotIn("ลองตรวจสอบอัลกอริทึม", shown)
+                self.assertIn("สะท้อนก่อนจบ", shown)
+                s = self._session()
+                self.assertEqual(s["phase"], "EVALUATION_QP")
+                self.assertEqual(
+                    s["pending_final_status"], "MAX_ATTEMPTS_REACHED"
+                )
+
+                self._reply("แก้ปัญหาได้บางส่วน")
+                self.assertIsNone(self._session())
+                self.assertEqual(
+                    logger.load_logs()[0]["final_status"],
+                    "MAX_ATTEMPTS_REACHED",
+                )
+
+    def test_first_good_asks_monitoring_then_evaluation(self):
+        self._make_algorithm_answer_session()
+
+        shown = self._submit("GOOD")
         self.assertEqual(
-            s["phase"], "MONITORING_QP_POST_ALGORITHM",
-            "MAX_ATTEMPTS_REACHED ต้องแวะ Monitoring ก่อน Evaluation "
-            "เหมือนกับ GOOD เพราะยังไม่เคยถาม Monitoring มาก่อน",
+            self._session()["phase"], "MONITORING_QP_POST_ALGORITHM"
         )
-        self.assertEqual(s["pending_final_status"], "MAX_ATTEMPTS_REACHED")
+        self.assertNotIn("สะท้อนก่อนจบ", shown)
 
-        # ตอบ Monitoring แล้วต้องไป Evaluation ต่อ และปิด session ด้วย
-        # สถานะ MAX_ATTEMPTS_REACHED ที่ค้างไว้ (ไม่ใช่ COMPLETED)
-        self._answer("ตรวจสอบแล้ว")
-        s = self._session()
-        self.assertEqual(s["phase"], "EVALUATION_QP")
+        shown = self._reply("ตรวจสอบแล้ว")
+        self.assertNotIn("คำใบ้", shown)
+        self.assertIn("สะท้อนก่อนจบ", shown)
+        self.assertEqual(self._session()["phase"], "EVALUATION_QP")
 
-        self._answer("แก้ปัญหาได้บางส่วน")
+        self._reply("ได้แล้ว เพราะทดสอบแล้ว")
         self.assertIsNone(self._session())
+        log = logger.load_logs()[0]
+        self.assertEqual(log["final_status"], "COMPLETED")
+        self.assertEqual(
+            [r["phase"] for r in log["metacognitive_responses"]],
+            ["Monitoring", "Evaluation"],
+        )
 
-        logs = logger.load_logs()
-        self.assertEqual(logs[0]["final_status"], "MAX_ATTEMPTS_REACHED")
+    def test_second_good_goes_to_evaluation_and_completes(self):
+        self._make_algorithm_answer_session()
+        self._submit("PARTIAL", 1)
+        self._reply("ตรวจสอบแล้ว")
+
+        shown = self._submit("GOOD", 2)
+
+        self.assertNotIn("ลองตรวจสอบอัลกอริทึม", shown)
+        self.assertEqual(self._session()["phase"], "EVALUATION_QP")
+        self._reply("ได้แล้ว เพราะทดสอบแล้ว")
+        self.assertEqual(logger.load_logs()[0]["final_status"], "COMPLETED")
 
 
 class NoPlanningLgDoesNotAskMonitoringTwiceTest(BaseSessionTest):

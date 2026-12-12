@@ -413,7 +413,7 @@ class BuildQpFeedbackPromptTest(unittest.TestCase):
 
     def setUp(self):
         self.qp = {
-            "phase": "Evaluation",
+            "phase": "Planning",
             "system_question": "Algorithm คืออะไร?",
             "question_purpose": "ตรวจความเข้าใจพื้นฐาน",
             "expect_input": "คำอธิบายเกี่ยวกับลำดับขั้นตอน",
@@ -429,9 +429,60 @@ class BuildQpFeedbackPromptTest(unittest.TestCase):
     def test_forbids_stating_missing_step_directly(self):
         self.assertIn("ห้ามชี้หรือเฉลยจุดที่ควรตรวจสอบโดยตรง", self.text)
 
-    def test_skips_praise_when_nothing_genuine(self):
-        self.assertIn("ถ้าไม่มีจุดที่ทำได้ดีจริง ให้ข้ามส่วนนี้ไปเลย", self.text)
-        self.assertIn("ห้ามชมลอย ๆ", self.text)
+    def test_monitoring_never_opens_with_praise(self):
+        text = main.build_qp_feedback_prompt(
+            dict(self.qp, phase="Monitoring"), "คำตอบ", "LG02"
+        )
+        self.assertIn("ห้ามเปิดด้วยคำชม", text)
+        self.assertIn("1-2 ประโยค", text)
+        self.assertNotIn("คิดหรือวางแผนได้ดี", text)
+
+    def test_already_present_case_only_when_the_answer_claims_missing(self):
+        qp = dict(self.qp, phase="Monitoring")
+
+        for answer in (
+            "น่าจะลืมแสดงผลลัพธ์", "ขาดการรับค่า", "ไม่มีขั้นจบ",
+            "ยังไม่ได้คิดเรื่องส่วนลด",
+        ):
+            with self.subTest(answer=answer):
+                text = main.build_qp_feedback_prompt(qp, answer, "LG02")
+                self.assertIn("แต่อัลกอริทึมมีสิ่งนั้นอยู่แล้ว", text)
+                self.assertIn("ห้ามบอกว่าเป็นจุดที่ต้องแก้", text)
+
+        for answer in (
+            "ตัวเลขในเงื่อนไขน่าจะผิด", "ตรวจแล้ว คิดว่าครบ", "สูตรไม่ถูก",
+        ):
+            with self.subTest(answer=answer):
+                text = main.build_qp_feedback_prompt(qp, answer, "LG02")
+                self.assertNotIn("แต่อัลกอริทึมมีสิ่งนั้นอยู่แล้ว", text)
+                self.assertNotIn("มีสิ่งที่ระบุอยู่แล้ว", text)
+
+    def test_monitoring_reflects_only_what_was_answered(self):
+        text = main.build_qp_feedback_prompt(
+            dict(self.qp, phase="Monitoring"), "คำตอบ", "LG02"
+        )
+
+        for rule in (
+            "สะท้อนเฉพาะสิ่งที่ผู้ตอบเขียน",
+            "ห้ามอ้างว่าอัลกอริทึมขาดสิ่งที่ไม่ได้ขาดจริง",
+            "ห้ามเสนอข้อบกพร่องหรือประเด็นใหม่",
+            "เป็นปัญหาจริงเมื่อเทียบอัลกอริทึมกับข้อความโจทย์",
+            "รับทราบตรง ๆ",
+            "โดยไม่ยืนยันว่าถูกหรือผิด",
+            "ห้ามบอกค่าที่ถูกต้อง",
+        ):
+            self.assertIn(rule, text)
+
+        self.assertNotIn("คำตอบยังขาดอะไร", text)
+        self.assertNotIn("จุดไหนควรกลับไปทบทวน", text)
+
+    def test_planning_skips_praise_when_nothing_genuine(self):
+        text = main.build_qp_feedback_prompt(
+            dict(self.qp, phase="Planning"), "คำตอบ", "LG02"
+        )
+        self.assertIn("ถ้าไม่มีจุดที่ทำได้ดีจริง ให้ข้ามส่วนนี้ไปเลย", text)
+        self.assertIn("ห้ามชมลอย ๆ", text)
+        self.assertIn("1-2 ประโยค", text)
 
     def test_misconception_must_be_checked_not_corrected_directly(self):
         self.assertIn("ห้ามแก้ให้ตรง ๆ", self.text)
@@ -456,16 +507,11 @@ class BuildQpFeedbackPromptTest(unittest.TestCase):
         self.assertIn("ระบบจะส่งคำถามขั้นถัดไปเองใน", self.text)
 
     def test_feedback_capped_at_three_sentences(self):
-        self.assertIn("ไม่เกิน 3 ประโยค", self.text)
+        self.assertIn("1-2 ประโยค", self.text)
 
 
 class BuildQpFeedbackPromptEvaluationRuleTest(unittest.TestCase):
-    """
-    main.build_qp_feedback_prompt: กฎเพิ่มเติมเฉพาะขั้น Evaluation
-
-    Backlog: Typhoon เคยขอให้เด็กยกตัวอย่าง Algorithm ในการตอบ Evaluation
-    QP ทั้งที่คำถามขั้นนี้ต้องการแค่ให้เด็กประเมินตัวเองว่าทำได้หรือไม่
-    """
+    """prompt ขั้น Evaluation: สะท้อนแบบไม่ตัดสิน (ชุดกฎของตัวเอง)"""
 
     def setUp(self):
         self.qp = {
@@ -474,40 +520,55 @@ class BuildQpFeedbackPromptEvaluationRuleTest(unittest.TestCase):
             "question_purpose": "ให้ผู้เรียนประเมินความครบถ้วนถูกต้องของ Algorithm ที่ออกแบบ",
             "expect_input": "ประเมินและอธิบายเหตุผลโดยอ้างอิง Algorithm ที่ส่งไป",
         }
-        self.text = main.build_qp_feedback_prompt(
-            self.qp, "ได้แล้ว เพราะทดสอบกับตัวอย่างแล้วผลลัพธ์ถูกต้อง", "LG02"
-        )
 
-    def test_states_evaluation_only_wants_self_assessment(self):
-        self.assertIn(
-            "คำถามขั้น Evaluation ต้องการแค่ให้คุณประเมินตัวเองว่าทำได้หรือไม่",
-            self.text,
-        )
+    def text(self, answer="ได้แล้ว เพราะทดสอบกับตัวอย่างแล้ว"):
+        return main.build_qp_feedback_prompt(self.qp, answer, "LG02")
 
-    def test_forbids_asking_for_algorithm_example_or_rewrite(self):
-        self.assertIn("ห้ามขอให้ผู้เรียนยกตัวอย่าง Algorithm", self.text)
-        self.assertIn("ห้ามขอให้เขียนขั้นตอนใหม่", self.text)
+    def test_reflect_only_and_never_ask_or_invite(self):
+        for answer in ("ไม่รู้", "แก้ได้", "ได้ เพราะแทนค่าอื่นได้"):
+            with self.subTest(answer=answer):
+                text = self.text(answer)
+                self.assertIn("สะท้อนสิ่งที่ผู้ตอบพูดอย่างเดียว", text)
+                self.assertIn("ห้ามถาม", text)
+                self.assertIn("ผู้เรียนตอบต่อไม่ได้", text)
+                self.assertIn("1-2 ประโยค", text)
+                self.assertNotIn("ถามต่อได้", text)
+                self.assertNotIn("แล้วชวน", text)
 
-    def test_treats_done_because_answer_as_complete(self):
-        self.assertIn('เช่น "ได้แล้ว เพราะ ..."', self.text)
-        self.assertIn("ให้ถือว่าตอบครบถ้วนตามที่คำถามต้องการทันที", self.text)
-        self.assertIn("ไม่ต้องขอข้อมูลเพิ่มเติมหรือชวนทำอะไรต่ออีก", self.text)
+    def test_forbids_judging_words_and_answer_key(self):
+        text = self.text()
 
-    def test_requires_short_feedback_that_can_end_immediately(self):
-        self.assertIn("ไม่เกิน 2-3 ประโยค และจบข้อความ", self.text)
-        self.assertIn("ได้เลย ไม่ต้องมีคำชวนต่อท้าย", self.text)
+        for word in ('"ขาด"', '"ยังไม่"', '"ต้อง"', '"ไม่ได้ระบุ"'):
+            self.assertIn(word, text)
 
-    def test_non_evaluation_phase_does_not_get_evaluation_only_rules(self):
-        planning_qp = dict(self.qp, phase="Planning")
-        text = main.build_qp_feedback_prompt(
-            planning_qp, "ต้องวิเคราะห์ข้อมูลก่อน", "LG02"
-        )
-        self.assertNotIn(
-            "คำถามขั้น Evaluation ต้องการแค่ให้คุณประเมินตัวเองว่าทำได้หรือไม่",
-            text,
-        )
-        self.assertNotIn("ห้ามขอให้ผู้เรียนยกตัวอย่าง Algorithm", text)
+        self.assertIn("ห้ามเฉลย", text)
+        self.assertIn("ห้ามประเมินว่าคำตอบหรืออัลกอริทึมถูกหรือผิด", text)
+        self.assertNotIn("คำตอบยังขาดอะไร", text)
+        self.assertNotIn("ห้ามเปิดด้วยคำชม", text)
 
+    def test_addresses_learner_as_khun(self):
+        self.assertIn('"คุณ" ห้ามใช้คำว่า "นักเรียน"', self.text())
+
+    def test_only_the_matching_case_is_in_the_prompt(self):
+        for answer, case in (
+            ("ไม่รู้", "dont_know"), ("แก้ได้", "no_reason"),
+            ("ได้ เพราะแทนค่าอื่นได้", "reason"),
+        ):
+            with self.subTest(answer=answer):
+                text = self.text(answer)
+
+                for key, rule in main.EVALUATION_CASE_RULES.items():
+                    check = self.assertIn if key == case else self.assertNotIn
+                    check(rule, text)
+
+    def test_other_phases_do_not_get_these_rules(self):
+        for phase in ("Planning", "Monitoring"):
+            with self.subTest(phase=phase):
+                text = main.build_qp_feedback_prompt(
+                    dict(self.qp, phase=phase), "คำตอบ", "LG02"
+                )
+
+                self.assertNotIn("น้ำเสียงเป็นกันเองและไม่ตัดสิน", text)
 
 class Lg01WarmupWrapupPromptTest(unittest.TestCase):
     """main.build_lg01_warmup_feedback_prompt / build_lg01_wrapup_summary_prompt"""

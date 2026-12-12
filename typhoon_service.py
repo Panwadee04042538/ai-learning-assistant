@@ -1,8 +1,10 @@
 import os
 from dotenv import load_dotenv
-from openai import OpenAI
+from openai import OpenAI, Timeout
 
 from config import MAX_TOKENS_EXPLANATION, MAX_TOKENS_FEEDBACK
+from typhoon_call_log import instrument, logical_call
+import typhoon_resilience
 
 
 # =========================================================
@@ -32,10 +34,33 @@ MODEL_NAME = "typhoon-v2.5-30b-a3b-instruct"
 # Typhoon Client
 # =========================================================
 
-client = OpenAI(
+CONNECT_TIMEOUT_SECONDS = 5.0
+
+# ปิด retry ของ SDK: การลองซ้ำ (ไม่เกิน 1 ครั้ง) คิว และเวลารวมสูงสุด
+# อยู่ใน typhoon_resilience
+client = instrument(OpenAI(
     api_key=API_KEY,
-    base_url=BASE_URL
-)
+    base_url=BASE_URL,
+    max_retries=0,
+    timeout=Timeout(
+        typhoon_resilience.EVALUATION_POLICY.request_timeout,
+        connect=CONNECT_TIMEOUT_SECONDS
+    )
+))
+
+
+def _request_timeout(kind):
+    """เวลาต่อคำขอ: ค่าที่ตัวจัดการกำหนดไว้ ไม่มีใช้ค่าตามชนิดการเรียก"""
+    policy = (
+        typhoon_resilience.EVALUATION_POLICY
+        if kind.startswith("algorithm_evaluation")
+        else typhoon_resilience.QP_POLICY
+    )
+    seconds = (
+        typhoon_resilience.request_timeout.get() or policy.request_timeout
+    )
+
+    return Timeout(seconds, connect=min(CONNECT_TIMEOUT_SECONDS, seconds))
 
 
 # =========================================================
@@ -596,25 +621,33 @@ Rules:
 # Core Generate Function
 # =========================================================
 
-def _generate(instructions, prompt, max_tokens=MAX_TOKENS_FEEDBACK):
+def _generate(
+    instructions,
+    prompt,
+    max_tokens=MAX_TOKENS_FEEDBACK,
+    temperature=0.2,
+    kind="text"
+):
 
     try:
 
-        response = client.chat.completions.create(
-            model=MODEL_NAME,
-            messages=[
-                {
-                    "role": "system",
-                    "content": instructions
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            temperature=0.2,
-            max_tokens=max_tokens
-        )
+        with logical_call(kind):
+            response = client.chat.completions.create(
+                model=MODEL_NAME,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": instructions
+                    },
+                    {
+                        "role": "user",
+                        "content": prompt
+                    }
+                ],
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=_request_timeout(kind)
+            )
 
         if not response.choices:
             raise TyphoonServerError(
@@ -718,7 +751,8 @@ def ask_ai(prompt):
     return _generate(
         GENERAL_INSTRUCTIONS,
         prompt,
-        max_tokens=MAX_TOKENS_EXPLANATION
+        max_tokens=MAX_TOKENS_EXPLANATION,
+        kind="ask_ai"
     )
 
 
@@ -753,7 +787,8 @@ Do not unnecessarily introduce unrelated concepts.
     return _generate(
         GROUNDED_ANSWER_INSTRUCTIONS,
         prompt,
-        max_tokens=MAX_TOKENS_EXPLANATION
+        max_tokens=MAX_TOKENS_EXPLANATION,
+        kind="grounded_answer"
     )
 
 
@@ -766,7 +801,8 @@ def ask_reflection(prompt):
     return _generate(
         REFLECTION_INSTRUCTIONS,
         prompt,
-        max_tokens=MAX_TOKENS_FEEDBACK
+        max_tokens=MAX_TOKENS_FEEDBACK,
+        kind="learn_question"
     )
 
 
@@ -779,7 +815,21 @@ def ask_evaluation(prompt):
     return _generate(
         EVALUATION_INSTRUCTIONS,
         prompt,
-        max_tokens=MAX_TOKENS_FEEDBACK
+        max_tokens=MAX_TOKENS_FEEDBACK,
+        kind="algorithm_evaluation"
+    )
+
+
+def ask_evaluation_deterministic(prompt):
+    """ประเมินคำตอบแบบ temperature 0 (ใช้เฉพาะโจทย์ตรวจสอบจุดผิด P10-P12
+    เพื่อให้ผลนิ่ง โจทย์ปกติยังใช้ ask_evaluation เดิม)"""
+
+    return _generate(
+        EVALUATION_INSTRUCTIONS,
+        prompt,
+        max_tokens=MAX_TOKENS_FEEDBACK,
+        temperature=0,
+        kind="algorithm_evaluation_debug"
     )
 
 
@@ -792,5 +842,6 @@ def ask_summary(prompt):
     return _generate(
         SUMMARY_INSTRUCTIONS,
         prompt,
-        max_tokens=MAX_TOKENS_FEEDBACK
+        max_tokens=MAX_TOKENS_FEEDBACK,
+        kind="summary"
     )

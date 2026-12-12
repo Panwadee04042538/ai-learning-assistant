@@ -165,7 +165,7 @@ class PendingSessionAndCancelTest(unittest.TestCase):
         sent_message = self.channel.sent[-1]
         self.assertIn("!problem", sent_message)
         self.assertIn("P07", sent_message)
-        self.assertIn("!learn", sent_message)
+        self.assertNotIn("!learn", sent_message)
 
     # --------------------------------------------------
     # !cancel
@@ -179,10 +179,9 @@ class PendingSessionAndCancelTest(unittest.TestCase):
         self.assertIsNone(main.pending_learning_sessions.get(self.author.id))
         sent_message = self.channel.sent[-1]
         self.assertIn("ยกเลิก session เดิมแล้ว", sent_message)
-        # ต้องแนะนำทั้ง !problem และ !learn ไม่ใช่แค่ !alg เหมือนเดิม
-        # เพราะ !alg ไม่รับคำถามอิสระอีกต่อไป ต้องเลือกโจทย์ผ่าน !problem ก่อน
+        # แนะนำ !problem อย่างเดียว (!learn ถูกปิดแล้ว)
         self.assertIn("`!problem` เพื่อเลือกโจทย์", sent_message)
-        self.assertIn("`!learn` เพื่อถามความรู้ทั่วไปได้เลย", sent_message)
+        self.assertNotIn("!learn", sent_message)
         self.assertNotIn("!alg", sent_message)
 
         logs = logger.load_logs()

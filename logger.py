@@ -19,6 +19,7 @@
 # Final Status
 # ==========================================
 
+import copy
 from datetime import datetime
 from uuid import uuid4
 
@@ -261,11 +262,19 @@ def update_learning_log(
     """
 
 
+    # เวลาและค่าถูกกำหนดตอนเกิดเหตุการณ์ (การเขียนจริงทำใน thread เขียนภายหลัง)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    (
+        student_answer, understanding_level, feedback, strength,
+        improvement, next_action, attempt, final_status
+    ) = copy.deepcopy((
+        student_answer, understanding_level, feedback, strength,
+        improvement, next_action, attempt, final_status
+    ))
+
     def apply(log):
 
-        log["last_updated"] = datetime.now().strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
+        log["last_updated"] = now
 
 
         # ----------------------------------
@@ -276,9 +285,7 @@ def update_learning_log(
 
             response_entry = {
 
-                "timestamp": datetime.now().strftime(
-                    "%Y-%m-%d %H:%M:%S"
-                ),
+                "timestamp": now,
 
                 "attempt": attempt,
 
@@ -329,7 +336,15 @@ def update_learning_log(
 
     return db.modify_learning_log(
         session_id,
-        apply
+        apply,
+        record={
+            "call": "update_learning_log", "at": now,
+            "student_answer": student_answer,
+            "understanding_level": understanding_level,
+            "feedback": feedback, "strength": strength,
+            "improvement": improvement, "next_action": next_action,
+            "attempt": attempt, "final_status": final_status,
+        }
     )
 
 
@@ -368,11 +383,11 @@ def complete_learning_session(
     """
 
 
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
     def apply(log):
 
-        log["last_updated"] = datetime.now().strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
+        log["last_updated"] = now
 
         log["final_status"] = final_status
 
@@ -383,7 +398,12 @@ def complete_learning_session(
 
     return db.modify_learning_log(
         session_id,
-        apply
+        apply,
+        record={
+            "call": "complete_learning_session", "at": now,
+            "final_status": final_status,
+            "final_understanding_level": final_understanding_level,
+        }
     )
 
 
@@ -391,7 +411,7 @@ def complete_learning_session(
 # Session Events (Metacognition / Hint)
 # ==========================================
 
-def _append_session_event(session_id, list_key, entry):
+def _append_session_event(session_id, list_key, entry, flags=None):
     """
     เพิ่มเหตุการณ์ลงในรายการของ Session ที่กำหนด
     ใช้ร่วมกันระหว่างการบันทึกคำตอบ QP และการใช้คำใบ้
@@ -401,6 +421,7 @@ def _append_session_event(session_id, list_key, entry):
         return None
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    entry, flags = copy.deepcopy((entry, flags))
 
     def apply(log):
         event = dict(entry)
@@ -408,7 +429,17 @@ def _append_session_event(session_id, list_key, entry):
         log.setdefault(list_key, []).append(event)
         log["last_updated"] = now
 
-    return db.modify_learning_log(session_id, apply)
+        if flags is not None:
+            # คีย์นี้ไม่มีคอลัมน์ของตัวเอง จึงเก็บในคอลัมน์ extra
+            log.setdefault("feedback_flags", []).append({
+                "response_index": len(log[list_key]) - 1,
+                **flags,
+            })
+
+    return db.modify_learning_log(session_id, apply, record={
+        "call": "append_session_event", "at": now, "list_key": list_key,
+        "entry": entry, "flags": flags,
+    })
 
 
 def add_metacognitive_response(
@@ -418,12 +449,18 @@ def add_metacognitive_response(
     qp_id=None,
     system_question=None,
     student_answer=None,
-    feedback=None
+    feedback=None,
+    is_fallback=False,
+    fallback_reason=None
 ):
     """
     บันทึกคำตอบของผู้เรียนต่อคำถามอภิปัญญา (QP)
     phase: Planning / Monitoring / Evaluation
     ข้อมูลนี้ใช้วิเคราะห์พฤติกรรมอภิปัญญาของผู้เรียนในงานวิจัย
+
+    is_fallback=True คือ feedback เป็นข้อความสำรองของระบบเพราะเรียก AI ไม่สำเร็จ
+    บันทึกใน extra["feedback_flags"] ชี้กลับด้วย response_index (ลำดับใน
+    metacognitive_responses ของ session เดียวกัน) ไม่เก็บ ID เพิ่ม
     """
 
     return _append_session_event(
@@ -436,6 +473,10 @@ def add_metacognitive_response(
             "system_question": system_question,
             "student_answer": student_answer,
             "feedback": feedback,
+        },
+        flags={
+            "is_fallback": bool(is_fallback),
+            "fallback_reason": fallback_reason if is_fallback else None,
         }
     )
 
@@ -459,6 +500,31 @@ def add_hint_usage(
             "hint_level": hint_level,
             "hint_text": hint_text,
             "attempt": attempt,
+        }
+    )
+
+
+def add_debug_explanation(
+    session_id,
+    question,
+    explanation,
+    skipped=False,
+    raw_text=None
+):
+    """
+    บันทึกคำอธิบายของโจทย์ตรวจสอบจุดผิด (ที่ถามต่อหลังได้ GOOD โดยไม่มีคำอธิบาย)
+    ลงรายการ "debug_explanations" ของ session คีย์นี้ไม่ได้อยู่ในคอลัมน์ของ
+    SQLite จึงเก็บในคอลัมน์ extra (JSON) ไม่ต้องแก้สคีมา
+    """
+
+    return _append_session_event(
+        session_id,
+        "debug_explanations",
+        {
+            "question": question,
+            "explanation": explanation,
+            "skipped": skipped,
+            "raw_text": raw_text,
         }
     )
 

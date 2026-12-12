@@ -187,11 +187,12 @@ class ProblemBankEvaluationPhaseEndToEndTest(unittest.TestCase):
 
             self._answer("ต้องวิเคราะห์ข้อมูลนำเข้าก่อน")   # ตอบ Planning
             self._answer("1. รับค่า 2. คำนวณ 3. แสดงผล")     # Algorithm -> GOOD
+            self._answer("ตรวจทีละขั้นแล้ว")                   # ตอบ Monitoring
 
         s = main.pending_learning_sessions.get(self.author.id)
         self.assertEqual(
             s["phase"], "EVALUATION_QP",
-            "GOOD ต้องข้าม Monitoring ไปหา Evaluation เลย",
+            "ตอบ Monitoring แล้วต้องไป Evaluation",
         )
 
         evaluation_question = s["active_qp"]["system_question"]
